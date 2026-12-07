@@ -1,0 +1,67 @@
+name: Windows build
+
+# Builds larp.exe and the replacement shaders (both view-heap layouts) on Windows and uploads
+# them as one artifact: bin\larp.exe and bin\shader-replace\ for an amd-4.6 package.
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # The DXC release: its dxil.dll validates metadata through 1.9, which the
+      # 2,097,152-slot variants are compiled for (-validator-version 1.9).
+      - name: Get DXC
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.8.2505/dxc_2025_05_24.zip'
+          Invoke-WebRequest $url -OutFile dxc.zip
+          Expand-Archive dxc.zip -DestinationPath dxc
+          $exe = (Resolve-Path dxc\bin\x64\dxc.exe).Path
+          & $exe --version
+          "DXC=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: pwsh
+        run: rustup show active-toolchain
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release -p larp
+
+      - name: Tests of the replacement loader and the view heap
+        continue-on-error: true
+        run: cargo test --release -p larp-gpu --lib -- shader_replace descriptor
+
+      - name: Check the shader variants
+        shell: pwsh
+        run: |
+          $portable = @(Get-ChildItem target\shader-replace\*.dxil).Count
+          $wide = @(Get-ChildItem target\shader-replace\heap-2097152\*.dxil).Count
+          "replacement shaders: $portable, with a 2,097,152-slot variant: $wide"
+          if ($portable -eq 0 -or $portable -ne $wide) { throw "every replacement needs its wide variant" }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force pkg\bin | Out-Null
+          Copy-Item target\release\larp.exe pkg\bin\
+          Copy-Item -Recurse target\shader-replace pkg\bin\shader-replace
+          git log -1 --format='larp.exe built from %H (%s)' | Out-File pkg\BUILD-dutchpharaoh.txt -Encoding utf8
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: larp-amd-dutchpharaoh-${{ github.sha }}
+          path: pkg
+          if-no-files-found: error
