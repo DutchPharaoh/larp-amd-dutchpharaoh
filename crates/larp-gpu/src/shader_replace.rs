@@ -147,6 +147,9 @@ struct File {
     heap: bool,
     /// Its `.interface` file, for a program that does not translate.
     interface: Option<Interface>,
+    /// The same program compiled for the 2,097,152-slot view heap (`heap-2097152\`), with
+    /// this file's structure views and interface.
+    wide: Option<Box<File>>,
 }
 
 /// The usable files of the folder, or why the folder was not read.
@@ -183,7 +186,23 @@ struct Interface {
 /// The usable file for program `hash` of `stage`.
 fn file(hash: &str, stage: &str) -> Option<&'static File> {
     let stage = STAGES.iter().find(|s| s.0 == stage)?.0;
-    files().get(&(hash.to_owned(), stage))
+    let file = files().get(&(hash.to_owned(), stage))?;
+    if larp_shader::emit::view_heap_limit() == (1 << 21) - 1 {
+        return file.wide.as_deref();
+    }
+    Some(file)
+}
+
+/// Replacements read that have no usable variant for the 2,097,152-slot view heap: while
+/// any is missing, the host keeps the 1,000,000-slot heap (`descriptor::host::probe_view_limit`).
+/// Reads the folder if it was not read yet; a folder that cannot be read counts as none missing
+/// (there is then no replacement to mismatch).
+pub(crate) fn missing_wide_variants() -> usize {
+    let _ = open();
+    FOLDER
+        .get()
+        .and_then(|folder| folder.as_ref().ok())
+        .map_or(0, |files| files.values().filter(|file| file.wide.is_none()).count())
 }
 
 /// Reads the folder, once. Called at the start of `larp run` and
@@ -292,9 +311,31 @@ fn read(dir: &Path) -> Result<HashMap<(String, &'static str), File>, String> {
             tracing::warn!(file = %path.display(), "shader replacement interface refused: {why}");
         }
     }
+    // A wide variant takes the portable file's structure views and interface: only a file that
+    // is read here has one, so a replacement taken out takes its variant with it.
+    let wide_dir = dir.join("heap-2097152");
+    for file in files.values_mut() {
+        let path = wide_dir.join(file.path.file_name().expect("read from the folder"));
+        if !path.is_file() {
+            continue;
+        }
+        match load(&path) {
+            Ok((_, mut wide)) => {
+                wide.views.clone_from(&file.views);
+                wide.interface.clone_from(&file.interface);
+                wide.heap = file.heap;
+                file.wide = Some(Box::new(wide));
+            }
+            Err(why) => {
+                refused += 1;
+                tracing::warn!(file = %path.display(), "wide shader replacement refused: {why}");
+            }
+        }
+    }
     REFUSED.fetch_add(refused, Relaxed);
     tracing::info!(
         folder = %dir.display(),
+        with_wide_variant = files.values().filter(|f| f.wide.is_some()).count(),
         usable = files.len(),
         with_structure_views = files.values().filter(|f| !f.views.is_empty()).count(),
         with_interface = files.values().filter(|f| f.interface.is_some()).count(),
@@ -447,6 +488,7 @@ fn load(path: &Path) -> Result<((String, &'static str), File), String> {
         views: Vec::new(),
         heap: false,
         interface: None,
+        wide: None,
     };
     Ok(((hash, stage), file))
 }

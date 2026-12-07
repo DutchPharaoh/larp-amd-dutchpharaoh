@@ -310,20 +310,25 @@ pub(crate) fn probe_view_limit() {
             };
             made.is_ok()
         };
-        // Every host gets [`PORTABLE_VIEWS`]: the replacement shaders (`shaders/replace`) have this
-        // heap's slots built in (the null slot 999,999 that ends the heap, the null slot 606,782
-        // that ends the title's slots and the heap view at 606,783 after it, `title_end`). With
-        // [`UNCAPPED_VIEWS`] on AMD those slots held other views: the lighting and the ray-traced
-        // shadows read garbage and the picture came out black (AMD RDNA3). `LARP_VIEW_HEAP=uncapped`
-        // keeps the larger heap where the card takes it.
-        let uncapped = std::env::var("LARP_VIEW_HEAP").is_ok_and(|v| v.trim().eq_ignore_ascii_case("uncapped"));
-        let views = if uncapped && fits(UNCAPPED_VIEWS) {
+        // [`UNCAPPED_VIEWS`] where the card takes it and every replacement shader has a variant
+        // built for it (`shader-replace\heap-2097152\`, `view_heap_layout.hlsli`): the title's
+        // heap (about 1,245,000 views in the retail game) then fits whole. With
+        // [`PORTABLE_VIEWS`] the title's slots end at 606,782 and every view past it reads the
+        // null slot (water near animals came out dark on AMD RDNA3). Before the replacements had
+        // their slots from the layout, the larger heap left them reading other views (a black
+        // picture on RDNA3), so it waits for every variant. `LARP_VIEW_HEAP=portable` keeps
+        // [`PORTABLE_VIEWS`].
+        let portable = std::env::var("LARP_VIEW_HEAP").is_ok_and(|v| v.trim().eq_ignore_ascii_case("portable"));
+        let missing_wide_variants = crate::shader_replace::missing_wide_variants();
+        let views = if !portable && missing_wide_variants == 0 && fits(UNCAPPED_VIEWS) {
             UNCAPPED_VIEWS
         } else {
             PORTABLE_VIEWS
         };
         tracing::info!(
             views,
+            missing_wide_variants,
+            portable,
             "host view heaps: hold {views} views, view indices are clamped to the null slot at the end from the first \
              shader on"
         );
