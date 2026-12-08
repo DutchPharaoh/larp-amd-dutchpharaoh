@@ -42,7 +42,9 @@ jobs:
 
       - name: Tests of the replacement loader and the view heap
         continue-on-error: true
-        run: cargo test --release -p larp-gpu --lib -- shader_replace descriptor
+        run: |
+          cargo test --release -p larp-gpu --lib -- shader_replace descriptor
+          cargo test --release -p larp-shader --lib -- half_sum wave
 
       - name: Check the shader variants
         shell: pwsh
