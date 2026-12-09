@@ -46,4 +46,11 @@
     0xeae3498e6553afa8, // CS_CalcRasterClassificationListCounts
     0xe798cc38df9dabc0, // CS_LightMapPropagate
     0xf8f50ab85e7b10bb, // CS_DrawBatch
+    // - TV_Tiled_LocalLights and the water volumetrics' translations (their fallback when a
+    //   replacement is not taken): the lanes outside the tile's work at the LDS reads
+    //   (SousaTrashBin/larp 7e958b8, black squares on the water and NaNs of local lights).
+    0x6f225b641c5b0708, // TV_Tiled_LocalLights
+    0x6871d6e4b3ac9a10, // CS_TransmissionVolumetrics (fallback)
+    0xa10179ab7eda0dc3, // CS_TransmissionVolumetrics_VolumePortalsOnly (fallback)
+    0x926c46bab3b86bd6, // CS_TransmissionVolumetricsSubmerged (fallback)
 ]
